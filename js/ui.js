@@ -11,9 +11,9 @@ export const plural = (k, a, b, c) => { const m = k % 100, t = k % 10; return `$
 export const day = (s, year) => L.date(s).toLocaleDateString('ru-RU', { day: 'numeric', month: 'short', ...(year ? { year: 'numeric' } : {}) }).replace(' г.', '');
 export const month = (s, year = 1) => L.date(s).toLocaleDateString('ru-RU', { month: 'short', ...(year ? { year: 'numeric' } : {}) }).replace(' г.', '');
 export const unit = (ex) => (ex.unit === 'kg' ? 'кг' : 'раз');
-export const refText = (ex, ref) => (ex.unit !== 'kg' ? 'раз за подход' : ref.k === 1 ? 'кг на 1 раз' : `кг на ${ref.r} раз${ref.r % 10 > 1 && ref.r % 10 < 5 && (ref.r < 10 || ref.r > 20) ? 'а' : ''}`);
+export const refText = (ex, ref, x = 0) => (ex.unit !== 'kg' ? `${L.times(`${n(x)} раз`).split(' ').at(-1)} за подход${ref?.w ? ` с весом ${n(ref.w, 2)} кг` : ''}` : ref.k === 1 ? 'кг на 1 раз' : `кг на ${ref.r} раз${ref.r % 10 > 1 && ref.r % 10 < 5 && (ref.r < 10 || ref.r > 20) ? 'а' : ''}`);
 export const val = (s) => { const x = parseFloat(String(s).replace(',', '.').replace(/\s/g, '')); return isFinite(x) ? x : null; };
-export const wName = (ex) => (ex.unit === 'kg' ? 'Вес, кг' : ex.id === 'pushupw' ? 'Рюкзак, кг' : ex.db ? 'Гантель, кг' : 'Доп. вес, кг');
+export const wName = (ex) => (ex.one ? 'Гантель, кг' : ex.unit === 'kg' ? 'Вес, кг' : ex.id === 'pushupw' ? 'Рюкзак, кг' : ex.db ? 'Гантель, кг' : 'Доп. вес, кг');
 export const inp = (x) => (x === '' || x === null || x === undefined ? '' : String(x).replace('.', ','));
 export const range = ([a, b], d = 1) => (n(a, d) === n(b, d) ? n(a, d) : `${n(a, d)}–${n(b, d)}`);
 const P = { gear: '<path d="M4 8h9M17 8h3M4 16h3M11 16h9"/><circle cx="15" cy="8" r="2"/><circle cx="9" cy="16" r="2"/>', x: '<path d="M6 6l12 12M18 6L6 18"/>', check: '<path d="M5 12.5l4.5 4.5L19 7.5"/>', bin: '<path d="M5 7h14M10 7V4h4v3M7 7l1 13h8l1-13"/>', find: '<circle cx="11" cy="11" r="6.5"/><path d="M16 16l4.5 4.5"/>', back: '<path d="M15 5l-7 7 7 7"/>', down: '<path d="M6 9l6 6 6-6"/>', go: '<path d="M9 5l7 7-7 7"/>' };
@@ -75,16 +75,16 @@ function band(s, key, f, from, to) { // план полосой, подпись 
   return `<path class="band" d="M${e.map(([d, v]) => `${f.x(d).toFixed(1)} ${f.y(v[1]).toFixed(1)}`).join('L')}L${e.slice().reverse().map(([d, v]) => `${f.x(d).toFixed(1)} ${f.y(v[0]).toFixed(1)}`).join('L')}Z"/><text x="${(f.x(d) + 6).toFixed(1)}" y="${y.toFixed(1)}" class="lit out">план</text>`;
 }
 export function liftChart(s, ex, span) { // твои записи: линия, подписи на самих точках
-  const t = today(), { k } = L.refOf(s, ex.id), data = L.series(s, ex.id).map((p) => ({ ...p, v: p.v / k }));
+  const t = today(), { k, b } = L.refOf(s, ex.id), data = L.series(s, ex.id).map((p) => ({ ...p, v: (p.v - b) / k }));
   if (!data.length) { pts = []; return '<p class="none">Линия появится после первой записи.</p>'; }
   const back = L.addDays(t, span === 'm3' ? -90 : span === 'year' ? -365 : -3650), min = L.addDays(t, -28), from = [back, data[0].d].sort()[1] < min ? [back, data[0].d].sort()[1] : min;
   let show = data.filter((p) => p.d >= L.weekOf(from)); if (!show.length) show = data.slice(-1);
   const vs = show.map((p) => p.v), goal = s.goals[ex.id]?.to; if (goal && goal < Math.max(...vs) * 1.3) vs.push(goal);
   let lo = Math.min(...vs), hi = Math.max(...vs); const pad = Math.max((hi - lo) * .18, ex.unit === 'kg' ? ex.step * 1.4 : 2); lo = Math.max(0, lo - pad); hi += pad;
   const f = frame({ from, to: t, lo, hi, H: 220, right: 84 }); let g = '', used = [];
-  ex.ranks.forEach((v, i) => { if (v < lo || v > hi) return; const y = f.y(v); g += `<path d="M0 ${y.toFixed(1)}H${W - 84}" class="grid"/>`; if (used.every((u) => Math.abs(u - y) > 14)) { used.push(y); g += `<circle cx="${W - 74}" cy="${y.toFixed(1)}" r="3" fill="${RANKS[i].color}"/><text x="${W - 66}" y="${(y + 4).toFixed(1)}">${n(v, 2)}<tspan class="dim"> ${RANKS[i].name.slice(0, 7)}</tspan></text>`; } });
+  ex.ranks.forEach((x, i) => { const v = (x - b) / k; if (v < lo || v > hi) return; const y = f.y(v); g += `<path d="M0 ${y.toFixed(1)}H${W - 84}" class="grid"/>`; if (used.every((u) => Math.abs(u - y) > 14)) { used.push(y); g += `<circle cx="${W - 74}" cy="${y.toFixed(1)}" r="3" fill="${RANKS[i].color}"/><text x="${W - 66}" y="${(y + 4).toFixed(1)}">${n(v)}<tspan class="dim"> ${RANKS[i].name.slice(0, 7)}</tspan></text>`; } });
   if (goal && goal >= lo && goal <= hi) g += `<path d="M0 ${f.y(goal).toFixed(1)}H${W - 84}" stroke="#f3efef" stroke-dasharray="2 5"/><text x="2" y="${(f.y(goal) - 5).toFixed(1)}" class="lit">цель ${n(goal)}</text>`;
-  pts = show.map((p) => ({ ...p, x: Math.min(W - 90, Math.max(6, f.x(p.d < from ? from : p.d))), y: f.y(p.v) })); tipText = (p) => `${day(p.d)}: ${ex.unit === 'kg' ? `${n(p.w, 2)} кг × ${p.r}` : `${p.r} раз`}`;
+  pts = show.map((p) => ({ ...p, x: Math.min(W - 90, Math.max(6, f.x(p.d < from ? from : p.d))), y: f.y(p.v) })); tipText = (p) => `${day(p.d)}: ${ex.unit === 'kg' ? `${n(p.w, 2)} кг × ${p.r}` : `${p.r} раз${p.w ? ` с ${n(p.w, 2)} кг` : ''}`}`;
   const mark = (p, end) => `<text x="${p.x.toFixed(1)}" y="${(p.y - 11).toFixed(1)}" class="val" text-anchor="${end ? 'end' : 'start'}">${n(p.v)}</text>`; g += pts.length > 1 ? mark(pts[0]) + mark(pts.at(-1), 1) : mark(pts[0], pts[0].x > 200);
   return wrap(f, g, `${esc(ex.name)}: от ${n(show[0].v)} до ${n(show.at(-1).v)} ${unit(ex)}`);
 }

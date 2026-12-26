@@ -10,6 +10,8 @@ export const weeksBetween = (a, b) => daysBetween(a, b) / 7;
 export const clamp = (x, a, b) => Math.min(b, Math.max(a, x));
 export const roundTo = (x, s) => +(Math.round(x / s) * s).toFixed(2);
 const downTo = (x, s) => Math.max(0, +(Math.floor(x / s + 1e-9) * s).toFixed(2));
+// «2 раз» → «2 раза», «1–3 раз» → «1–3 раза», «1,5 раз» → «1,5 раза». Число перед словом решает форму
+export const times = (t) => t.replace(/(\d+)(,\d+)?( раз)(?![а-яё])/g, (m, a, f, w) => { const x = +a % 100, k = x % 10; return `${a}${f || ''}${w}${f || (k > 1 && k < 5 && (x < 10 || x > 20)) ? 'а' : ''}`; });
 const byDate = (a, b) => (a.d < b.d ? -1 : a.d > b.d ? 1 : 0);
 
 // ---------- данные ----------
@@ -55,10 +57,16 @@ export function normalize(s, today = iso(new Date())) {
 
 // ---------- упражнения и ранги ----------
 export const allEx = (s) => [...EXERCISES, ...s.custom];
-export const exOf = (s, id) => allEx(s).find((e) => e.id === id);
-export const max1 = (w, r, rir = 0) => { const n = Math.min(r + (rir || 0), 15); return n <= 1 ? w : w * (1 + n / 30); }; // формула Эпли, на высоких повторах врёт
-export const value = (ex, l) => (ex.unit === 'reps' ? l.r : l.w);
-export const strength = (ex, l) => (ex.unit === 'reps' ? l.r : max1(l.w, l.r, l.rir));
+export const exOf = (s, id) => { const e = allEx(s).find((x) => x.id === id); return e?.bw && s.profile ? { ...e, base: e.bw * s.profile.weight } : e; }; // base: сколько своего веса на руках
+// Дополнительный вес переводится в повторы без веса: k повторов плюс b
+const load = (ex, w) => (ex.base && w ? { k: 1 + w / ex.base, b: 30 * w / ex.base } : { k: 1, b: 0 });
+const eq = (ex, l) => { const { k, b } = load(ex, l.w); return l.r * k + b; };
+export const max1 = (w, r, rir = 0, cap = 15) => { const n = Math.min(r + (rir || 0), cap); return n <= 1 ? w : w * (1 + n / 30); }; // формула Эпли, на высоких повторах врёт
+export const cap = (ex) => (ex.one ? 30 : 15); // дома гантель часто лёгкая, поэтому считаем до 30 повторов
+export const repsAt = (e, w) => (e <= w ? 1 : Math.min(40, Math.floor((e / w - 1) * 30 + 1e-6))); // сколько раз выйдет с весом w
+export const value = (ex, l) => (ex.unit === 'reps' ? eq(ex, l) : max1(l.w, l.r, 0, cap(ex))); // для ранга: вес вместе с повторами
+export const lifted = (s, id) => { const ex = exOf(s, id); return ex.unit === 'reps' || ex.one ? bestOf(s, id) : Math.max(s.best[id] || 0, 0, ...logsOf(s, id).map((l) => l.w)); }; // для цели: что реально поднято
+export const strength = (ex, l) => (ex.unit === 'reps' ? eq(ex, l) : max1(l.w, l.r, l.rir, cap(ex)));
 export const logsOf = (s, id) => s.logs.filter((l) => l.ex === id).sort(byDate);
 export function bestOf(s, id) { const ex = exOf(s, id); return Math.max(s.best[id] || 0, 0, ...logsOf(s, id).map((l) => value(ex, l))); }
 export const topOf = (s, id, from = '') => { const ex = exOf(s, id); return Math.max(0, from ? 0 : s.best[id] || 0, ...logsOf(s, id).filter((l) => l.d >= from).map((l) => strength(ex, l))); };
@@ -149,23 +157,23 @@ export function pace(s, id, today, f = 2) { // прибавка в месяц: �
 }
 const LIFT1 = ['bench', 'squat', 'deadlift'];
 export function refOf(s, id) { // в каких повторах показывать вес: для трёх главных на 1 раз, для остальных как в последнем подходе
-  const ex = exOf(s, id), l = logsOf(s, id).at(-1); if (ex.unit === 'reps' || !l || LIFT1.includes(id)) return { r: 1, k: 1 }; const n = Math.min(l.r + (l.rir || 0), 15); return { r: l.r, k: n <= 1 ? 1 : 1 + n / 30 };
+  const ex = exOf(s, id), l = logsOf(s, id).at(-1); if (ex.unit === 'reps') { const w = l?.w || 0; return { r: 1, w, ...load(ex, w) }; } if (!l || LIFT1.includes(id)) return { r: 1, k: 1, b: 0 }; const n = Math.min(l.r + (l.rir || 0), cap(ex)); return { r: l.r, w: l.w, k: n <= 1 ? 1 : 1 + n / 30, b: 0 };
 }
 // Прогноз на 1, 2 и 3 месяца и что для него делать
 export function outlook(s, id, today) {
   const ex = exOf(s, id), top = topOf(s, id), g = gate(s, ex, today); if (!top) return { state: 'nodata', ...g };
   const start = g.date || today, after = { ...s, profile: { ...s.profile, leg: Math.max(s.profile.leg, ex.leg, g.locked ? 1 : 0) } }, ref = refOf(s, id), logs = logsOf(s, id), last = logs.at(-1), rested = !last || weeksBetween(last.d, start) >= 6;
   const f0 = timesPerWeek(after, id, start), f = f0 || 2, p = pace(s, id, today, f), recent = topOf(s, id, addDays(today, -56)), now = rested ? top : p.own && recent ? p.cur : recent || top, back = now < top ? (top - now) / 2 : 0;
-  const q = ex.unit === 'reps' || ex.step >= 2 ? 1 : .5, dn = (x) => +(Math.floor(x / ref.k / q + 1e-6) * q).toFixed(2), upp = (x) => +(Math.ceil(x / ref.k / q - 1e-6) * q).toFixed(2), shown = roundTo(now / ref.k, .5);
+  const q = ex.unit === 'reps' || now / ref.k >= 15 ? 1 : .5, see = (x) => (x - ref.b) / ref.k, dn = (x) => +(Math.floor(see(x) / q + 1e-6) * q).toFixed(2), upp = (x) => +(Math.ceil(see(x) / q - 1e-6) * q).toFixed(2), shown = ex.unit === 'reps' ? Math.max(1, Math.round(see(now))) : roundTo(see(now), .5);
   const low = (m) => (rested ? now * Math.min(1, .8 + .055 * m) + p.lo * Math.max(0, m - 3.6) : now + p.lo * m), high = (m) => (rested ? now * Math.min(1, .93 + .035 * m) + p.hi * Math.max(0, m - 2) : now + Math.max(p.hi, Math.min(back, p.hi * 3)) * m);
   const { main, opt, has } = slots(after, start, id), slot = main.map(has).find(Boolean) || has(opt) || [id, 3, ...(ex.unit === 'kg' ? [8, 10, 2] : [])], [, sets, from = 0, to = 0, rir = 2] = slot;
-  const work = (e) => { if (ex.unit === 'kg') return { sets, from, to, rir, w: Math.max(ex.bar ? 20 : ex.step, downTo(e / (1 + Math.min(to + rir, 15) / 30), ex.step)) }; const b = Math.max(1, Math.round(e - rir)); return { sets, from: Math.max(1, Math.round(b * .8)), to: b, rir, w: ex.db ? s.profile.dumbbell : 0 }; };
-  const months = [1, 2, 3].map((m) => { const a = low(m), b = high(m), lo = rested ? dn(a) : Math.max(dn(a), Math.min(shown, dn(now + p.lo * m) + q)), hi = Math.max(upp(b), lo); return { m, lo, hi, n: Math.round(f * 4.345 * m), work: work((a + b) / 2) }; });
+  const work = (e) => { if (ex.one) { const w = last?.w || s.profile.dumbbell, b = Math.max(1, repsAt(e, w) - rir); return { sets, from: Math.max(1, Math.round(b * .8)), to: b, rir, w }; } if (ex.unit === 'kg') return { sets, from, to, rir, w: Math.max(ex.bar ? 20 : ex.step, downTo(e / (1 + Math.min(to + rir, 15) / 30), ex.step)) }; const b = Math.max(1, Math.round(see(e) - rir)); return { sets, from: Math.max(1, Math.round(b * .8)), to: b, rir, w: last ? last.w : ex.db ? s.profile.dumbbell : 0 }; };
+  const months = [1, 2, 3].map((m) => { const a = low(m), b = high(m), lo = rested ? Math.max(ex.unit === 'reps' ? 1 : q, dn(a)) : Math.max(dn(a), Math.min(shown, dn(now + p.lo * m) + q)), hi = Math.max(upp(b), lo); return { m, lo, hi, reps: ex.one && last ? [repsAt(lo * ref.k, last.w), repsAt(b, last.w)].map((x) => Math.max(1, x - (rested ? 0 : last.rir || 0))) : null, n: Math.round(f * 4.345 * m), work: work((a + b) / 2) }; });
   return { state: 'ok', ...g, rested, now: shown, calc: !!last && ex.unit === 'kg' && !rested && logs.every((l) => l.w < shown - .25), ref, f, inPlan: f0 > 0, own: p.own, months, first: work(rested ? low(0) : now), gain: [months[2].lo - shown, months[2].hi - shown] };
 }
 export function forecast(s, id, today) {
   const ex = exOf(s, id), g = s.goals[id]; if (!g) return null;
-  if (!topOf(s, id)) return { state: 'nodata' }; if (bestOf(s, id) >= g.to) return { state: 'done' };
+  if (!topOf(s, id)) return { state: 'nodata' }; if (lifted(s, id) >= g.to) return { state: 'done' };
   const { lo, hi, own, cur } = pace(s, id, today, timesPerWeek(s, id, today) || 2);
   const need = Math.max(0, g.to - cur), back = ex.place === 'gym' ? phases(s).filter((p) => ['heal', 'return'].includes(p.mode) && p.end > today).at(-1) : null, wait = back ? Math.max(0, weeksBetween(today, back.end) / 4.345) : 0;
   const m = [need / hi, need / lo].map((x) => wait + Math.max(.25, x)), act = Math.max(0, g.months - wait);
@@ -199,8 +207,12 @@ export function buildWorkout(s, today, n) {
 export const lastSets = (s, id, tag = '') => { const a = logsOf(s, id).filter((l) => !tag || l.t === tag), l = a.at(-1); return l ? a.filter((x) => x.d === l.d && x.s === l.s) : []; };
 export function target(s, id, from, to, rir, today, light = false) {
   const ex = exOf(s, id), logs = logsOf(s, id), last = logs.at(-1), away = last ? weeksBetween(last.d, today) : 99, soft = [...s.gaps].sort(byDate).at(-1), eased = soft?.how === 'light' && daysBetween(soft.d, today) < 7;
+  if (ex.one) { // гантель дома: вес из последней записи, повторы из силы
+    const w = last?.w || s.profile.dumbbell, e = Math.max(0, ...logs.filter((l) => l.d >= addDays(today, -28)).map((l) => strength(ex, l))) || topOf(s, id) * .85; if (!e) return { w, from: 0, to: 0, tip: 'Первый раз: просто найди своё число.' };
+    const easy = light || eased || away >= 3, b = Math.max(1, Math.round((repsAt(e, w) - rir) * (easy ? .7 : 1))); return { w, from: Math.max(1, Math.round(b * .8)), to: b + (easy ? 0 : 1), tip: easy ? 'Легче обычного, без отказа.' : b >= 20 ? 'Если есть гантель тяжелее, бери её. Если нет, опускай 3 секунды.' : 'Попробуй на один повтор больше, чем в прошлый раз.' };
+  }
   if (ex.unit === 'reps') {
-    const w = ex.db ? s.profile.dumbbell : 0, best = Math.max(0, ...logs.filter((l) => l.d >= addDays(today, -28)).map((l) => l.r + (l.rir || 0)));
+    const w = last ? last.w : ex.db ? s.profile.dumbbell : 0, { k, b: plus } = load(ex, w), best = Math.max(0, ...logs.filter((l) => l.d >= addDays(today, -28)).map((l) => Math.round((eq(ex, l) - plus) / k) + (l.rir || 0)));
     if (!best) return { w, from: 0, to: 0, tip: 'Первый раз: просто найди своё число.' };
     const b = Math.max(1, Math.round((best - rir) * (light || eased ? .7 : 1))); return { w, from: Math.max(1, Math.round(b * .8)), to: b + (light || eased ? 0 : 1), tip: light || eased ? 'Легче обычного, без отказа.' : best >= 25 ? 'Опускай 3 секунды и держи паузу внизу: так снова станет тяжело.' : 'Попробуй на один повтор больше, чем в прошлый раз.' };
   }
